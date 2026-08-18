@@ -1,0 +1,192 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[italian]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{array}
+
+\title{\textbf{Classificazione Binaria del Dataset Algerian Forest Fires}\\
+\large Relazione del Progetto di Machine Learning}
+\author{\textbf{Daniele Primavera}\\
+\small Università degli Studi di Modena e Reggio Emilia (UNIMORE)\\
+\small Email: \href{mailto:333756@studenti.unimore.it}{333756@studenti.unimore.it}}
+\date{Settembre 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Questa relazione descrive la progettazione, lo sviluppo e la valutazione empirica di un sistema di classificazione binaria per la predizione degli incendi boschivi in Algeria, basato sul dataset pubblico \texttt{Algerian Forest Fires} fornito dal repository UCI Machine Learning. L'obiettivo del task consiste nel predire l'occorrenza di un incendio (\texttt{fire} vs \texttt{not fire}) a partire da osservazioni meteorologiche e dagli indici del sistema FWI (\textit{Fire Weather Index}). Il dataset comprende 243 campioni validi suddivisi in due regioni algerine (\textit{Bejaia} e \textit{Sidi-Bel Abbes}). Durante la fase preliminare, è stata condotta un'analisi critica del fenomeno del \textit{Feature Leakage}: gli indici sintetici FWI (\texttt{FFMC, DMC, DC, ISI, BUI, FWI}) introducono un'informazione quasi deterministica sulla variabile target, portando i modelli a prestazioni prossime al 98\% in validazione. Per fornire una valutazione scientifica rigorosa, il lavoro analizza due scenari operativi: lo \textbf{Scenario A} (tutte le 14 feature, comprese le componenti FWI) e lo \textbf{Scenario B} (solo feature meteorologiche grezze: temperatura, umidità, vento, pioggia e regione). Sono stati addestrati ed ottimizzati tramite Grid Search con Cross-Validation stratificata a 5 fold quattro modelli: Regressione Logistica, Support Vector Machine (SVM), Random Forest e Multilayer Perceptron (MLP). Nello Scenario A, il Random Forest ha ottenuto le migliori prestazioni in validazione (Balanced Accuracy = 0.9780) e un'Accuratezza sul test set del 93.44\% con Richiamo del 100\% (zero falsi negativi). Nello Scenario B, il modello MLP ha conseguito le migliori prestazioni di generalizzazione pura (Balanced Accuracy CV = 0.8673, Test Accuracy = 90.16\%, Test Balanced Accuracy = 89.65\%).
+\end{abstract}
+
+\section{Definizione del Task}
+L'obiettivo del progetto consiste nel realizzare un sistema in grado di prevedere l'insorgenza di incendi boschivi nelle regioni algerine di Bejaia e Sidi-Bel Abbes sulla base delle condizioni ambientali e atmosferiche. Il problema è formulato come un compito di \textbf{classificazione binaria} a due classi:
+\begin{equation}
+y_i \in \{0, 1\} \quad \text{dove} \quad 0 \equiv \text{\texttt{not fire}}, \; 1 \equiv \text{\texttt{fire}}
+\end{equation}
+
+A seguito del caricamento e della pulizia del dataset grezzo (243 campioni validi complessivi), la distribuzione delle classi risulta moderatamente sbilanciata:
+\begin{itemize}
+    \item \textbf{Classe 1 (\texttt{fire})}: 137 istanze (56.4\% del dataset)
+    \item \textbf{Classe 0 (\texttt{not fire})}: 106 istanze (43.6\% del dataset)
+\end{itemize}
+
+L'intero flusso di lavoro è progettato per garantire il bilanciamento nella valutazione, privilegiando la \textit{Balanced Accuracy} e ponendo particolare attenzione al richiamo (\textit{Recall}) sulla classe \texttt{fire}, al fine di evitare falsi negativi critici nella gestione delle emergenze boschive.
+
+\section{Dataset e Preparazione dei Dati}
+Il file grezzo \texttt{Algerian\_forest\_fires\_dataset\_UPDATE.csv} contiene i dati rilevati tra giugno e settembre 2012 relativi a due distinte regioni algerine: la regione di \textit{Bejaia} (122 osservazioni) e la regione di \textit{Sidi-Bel Abbes} (122 osservazioni, di cui una riga con dati mancanti è stata eliminata, riducendo la regione a 121 campioni).
+
+\subsection{Descrizione delle Feature}
+Il set di attributi analizzato comprende 13 variabili numeriche meteorologiche e sintetiche, a cui è stata aggiunta la feature binaria \texttt{Region} per preservare l'origine geografica del dato. L'elenco completo è riportato nella Tabella~\ref{tab:features}.
+
+\begin{table}[htbp]
+\centering
+\caption{Descrizione delle feature del dataset Algerian Forest Fires.}
+\label{tab:features}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+\textbf{Feature} & \textbf{Descrizione} & \textbf{Valori Ammissibili / Unità} \\
+\midrule
+\texttt{day, month, year} & Indicatori temporali della misurazione & Discreti (Giugno--Settembre 2012) \\
+\texttt{Temperature} & Temperatura massima giornaliera & Numerico ($22 - 42 \ ^\circ\text{C}$) \\
+\texttt{RH} & Umidità relativa (\textit{Relative Humidity}) & Numerico ($21 - 90 \ \%$) \\
+\texttt{Ws} & Velocità del vento (\textit{Wind speed}) & Numerico ($6 - 29 \ \text{km/h}$) \\
+\texttt{Rain} & Pioggia totale giornaliera & Numerico ($0.0 - 16.8 \ \text{mm}$) \\
+\texttt{FFMC} & \textit{Fine Fuel Moisture Code} (FWI system) & Numerico ($28.6 - 92.5$) \\
+\texttt{DMC} & \textit{Duff Moisture Code} (FWI system) & Numerico ($1.1 - 65.9$) \\
+\texttt{DC} & \textit{Drought Code} (FWI system) & Numerico ($7.0 - 220.4$) \\
+\texttt{ISI} & \textit{Initial Spread Index} (FWI system) & Numerico ($0.0 - 18.5$) \\
+\texttt{BUI} & \textit{Buildup Index} (FWI system) & Numerico ($1.1 - 68.0$) \\
+\texttt{FWI} & \textit{Fire Weather Index} & Numerico ($0.0 - 31.1$) \\
+\texttt{Region} & Regione algerina di rilevazione & Binario ($0 = \text{Bejaia}, 1 = \text{Sidi-Bel Abbes}$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Pulizia dei Dati e Gestione delle Anomalie}
+Il dataset grezzo presentava anomalie di formato e strutturazione rimosse nella fase di preprocessing:
+\begin{itemize}
+    \item \textbf{Header intermedi e spaziatura}: Il file CSV conteneva due sezioni distinte separate da intestazioni testuali interne alla riga 126 (\texttt{"Sidi-Bel Abbes Region Dataset"}). È stato sviluppato un parser custom per separare le due regioni, assegnare la variabile binaria \texttt{Region} ed eliminare le righe di intestazione duplicate.
+    \item \textbf{Normalizzazione delle stringhe target}: La colonna \texttt{Classes} conteneva spazi bianchi incoerenti e notazioni disomogenee (es. \texttt{"fire "}, \texttt{"not fire "}). Le stringhe sono state rimosse dagli spazi e mappate in modo univoco su due valori: \texttt{0} (\texttt{not fire}) e \texttt{1} (\texttt{fire}).
+    \item \textbf{Casting numerico}: Le colonne numeriche con valori memorizzati come stringhe sono state convertite in numeri in virgola mobile, rimuovendo le righe invalide.
+\end{itemize}
+
+\subsection{Analisi del Feature Leakage (Scenario A vs Scenario B)}
+Una delle scoperte principali dell'analisi riguarda l'impatto degli indici del sistema FWI:
+\begin{itemize}
+    \item \textbf{Scenario A (Tutte le 14 feature)}: Include sia i dati meteo sia gli indici FWI (\texttt{FFMC, DMC, DC, ISI, BUI, FWI}). Poiché l'indice FWI è calcolato matematicamente proprio per segnalare il rischio d'incendio e le etichette di terra sono state assegnate quando FWI superava la soglia di rischio ($FWI > 1.0$), questo scenario introduce \textit{Feature Leakage}. I modelli ottengono performance estremamente elevate ($\sim 97.8\%$ in validazione).
+    \item \textbf{Scenario B (Solo variabili meteorologiche grezze)}: Utilizza esclusivamente le 5 feature di osservazione pura (\texttt{Temperature}, \texttt{RH}, \texttt{Ws}, \texttt{Rain}, \texttt{Region}). Questo scenario simula la reale capacità di previsione operativa da bollettino meteorologico giornaliero prima del calcolo dell'FWI, ottenendo un'accuratezza sul test set pari al $90.16\%$.
+\end{itemize}
+
+\subsection{Suddivisione del Dataset e Scalamento}
+Il dataset di 243 campioni è stato ripartito con una suddivisione stratificata del 75\% per l'addestramento (182 campioni) e il 25\% per il test finale (61 campioni), fissando \texttt{random\_state=0}.
+Per evitare fenomeni di fuga di informazioni (\textit{data leakage}), i parametri di standardizzazione (\texttt{StandardScaler}) sono stati calcolati esclusivamente sulla partizione di addestramento e successivamente applicati per trasformare il test set.
+
+\subsection{Analisi di Correlazione}
+La matrice di correlazione tra le variabili (Figura~\ref{fig:corr}) mostra una fortissima correlazione positiva tra gli indici FWI (\texttt{FFMC}, \texttt{ISI}, \texttt{FWI}) e l'insorgenza di incendi, confermando l'alta determinisità dello Scenario A. Tra i fattori meteorologici grezzi, la temperatura mostra una marcata correlazione positiva con gli incendi, mentre l'umidità relativa (\texttt{RH}) mostra una forte correlazione negativa.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.6\textwidth]{correlation_matrix.png}
+    \caption{Matrice di correlazione lineare delle feature del dataset Algerian Forest Fires.}
+    \label{fig:corr}
+\end{figure}
+
+\section{Modelli e Selezione degli Iperparametri}
+L'ottimizzazione degli iperparametri è stata condotta tramite Grid Search associata a cross-validation stratificata a 5 fold (\texttt{cv=5}) sul training set per ciascun algoritmo, ottimizzando la metrica \textit{Balanced Accuracy}.
+
+\subsection{Regressione Logistica}
+Modello lineare baseline configurato con pesi bilanciati (\texttt{class\_weight='balanced'}).
+\begin{itemize}
+    \item \textbf{Scenario A}: $C=1$, \texttt{penalty='l1'}, \texttt{solver='liblinear'} (CV = \textbf{0.9730}).
+    \item \textbf{Scenario B}: $C=10$, \texttt{penalty='l1'}, \texttt{solver='liblinear'} (CV = \textbf{0.8156}).
+\end{itemize}
+
+\subsection{Support Vector Machine (SVM)}
+Modello a margine massimo configurato con pesi bilanciati.
+\begin{itemize}
+    \item \textbf{Scenario A}: $C=10$, \texttt{kernel='linear'}, \texttt{gamma='scale'} (CV = \textbf{0.9577}).
+    \item \textbf{Scenario B}: $C=100$, \texttt{kernel='rbf'}, \texttt{gamma=0.1} (CV = \textbf{0.8601}).
+\end{itemize}
+
+\subsection{Random Forest}
+Ensemble di alberi di decisione configurato con pesi bilanciati.
+\begin{itemize}
+    \item \textbf{Scenario A}: \texttt{n\_estimators=50}, \texttt{max\_depth=3}, \texttt{min\_samples\_split=2} (CV = \textbf{0.9780}).
+    \item \textbf{Scenario B}: \texttt{n\_estimators=150}, \texttt{max\_depth=7}, \texttt{min\_samples\_split=5} (CV = \textbf{0.8540}).
+\end{itemize}
+
+\subsection{Multilayer Perceptron (MLP)}
+Rete neurale feed-forward con uno strato nascosto.
+\begin{itemize}
+    \item \textbf{Scenario A}: \texttt{hidden\_layer\_sizes=7}, \texttt{alpha=0.001}, \texttt{learning\_rate\_init=0.1} (CV = \textbf{0.9601}).
+    \item \textbf{Scenario B}: \texttt{hidden\_layer\_sizes=2}, \texttt{alpha=0.0001}, \texttt{learning\_rate\_init=0.1} (CV = \textbf{0.8673}).
+\end{itemize}
+
+\section{Selezione del Modello Finale e Confronto Scenari}
+I punteggi di performance in validazione ottenuti dai modelli nei due scenari sono confrontati nella Tabella~\ref{tab:model_selection}.
+
+\begin{table}[htbp]
+\centering
+\caption{Confronto delle Balanced Accuracy medie in cross-validation a 5 fold tra i due scenari.}
+\label{tab:model_selection}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcc}
+\toprule
+\textbf{Modello} & \textbf{Scenario A CV (Tutte le feature)} & \textbf{Scenario B CV (Solo Meteo Grezzo)} \\
+\midrule
+\textbf{Random Forest} & \textbf{0.9780} & 0.8540 \\
+\textbf{Multilayer Perceptron (MLP)} & 0.9601 & \textbf{0.8673} \\
+SVM (Kernel RBF / Linear) & 0.9577 & 0.8601 \\
+Regressione Logistica & 0.9730 & 0.8156 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Per lo \textbf{Scenario A}, il modello prescelto è il \textbf{Random Forest} (CV = 0.9780). Per lo \textbf{Scenario B} (previsione meteorologica pura), il modello prescelto è il \textbf{Multilayer Perceptron (MLP)} (CV = 0.8673).
+
+\section{Risultati del Testing e Valutazione delle Performance}
+I due modelli selezionati sono stati addestrati sull'intero training set (182 campioni) ed hanno effettuato le predizioni sul test set indipendente di 61 campioni. I risultati per entrambe le configurazioni sono riportati nella Tabella~\ref{tab:test_results}.
+
+\begin{table}[htbp]
+\centering
+\caption{Risultati di classificazione sul test set (61 campioni, \texttt{random\_state=0}).}
+\label{tab:test_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Scenario / Modello} & \textbf{Accuratezza Test} & \textbf{Balanced Accuracy} & \textbf{Richiamo (\texttt{fire})} & \textbf{Falsi Negativi} \\
+\midrule
+\textbf{Scenario A (Random Forest)} & \textbf{0.9344} & \textbf{0.9259} & \textbf{1.00 (100\%)} & \textbf{0} \\
+\textbf{Scenario B (MLP)} & \textbf{0.9016} & \textbf{0.8965} & \textbf{0.94 (94\%)} & \textbf{2} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Analisi delle Matrici di Confusione}
+La matrice di confusione dello \textbf{Scenario A} sul test set di 61 campioni evidenzia:
+\begin{equation}
+\mathbf{M}_{\text{A}} = \begin{pmatrix} 23 & 4 \\ 0 & 34 \end{pmatrix}
+\end{equation}
+In questo scenario, il modello ha ottenuto una \textbf{Recall del 100\% sulla classe \texttt{fire}} (34 incendi su 34 identificati correttamente), azzerando i falsi negativi ($FN = 0$).
+
+La matrice di confusione dello \textbf{Scenario B} (previsione operativa pura da dati meteo tramite MLP) evidenzia:
+\begin{equation}
+\mathbf{M}_{\text{B}} = \begin{pmatrix} 23 & 4 \\ 2 & 32 \end{pmatrix}
+\end{equation}
+In assenza degli indici FWI, il modello MLP ottiene un'eccellente accuratezza del 90.16\% (Balanced Accuracy 89.65\%) e identifica correttamente 32 incendi su 34 (con soli 2 falsi negativi), confermando che i soli parametri meteorologici di temperatura, umidità, vento e pioggia racchiudono una forte capacità predittiva per la gestione del territorio.
+
+\section{Conclusione}
+Il progetto ha permesso di sviluppare un sistema solido per la classificazione e la predizione del rischio di incendi boschivi in Algeria. L'analisi condotta ha chiarito la differenza tra la valutazione sintetica tramite indici FWI (Scenario A, accuratezza $93.44\%$) e la predizione operativa pura basata sulle misurazioni meteorologiche grezze (Scenario B, accuratezza $90.16\%$). La combinazione di modelli Random Forest e MLP fornisce agli operatori della gestione emergenze uno strumento flessibile ed accurato per la prevenzione del rischio incendi.
+
+\end{document}
